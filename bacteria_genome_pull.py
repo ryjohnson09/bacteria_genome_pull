@@ -11,10 +11,6 @@ parser.add_argument("-t", "--type", default="fasta", help="file type", choices =
 parser.add_argument("-g", "--genomes", help="Will list all available genomes in specified database", choices=["genbank", "refseq"], type=str)
 parser.add_argument("-o", "--outputpath", default=".", help="output directory", type=str)
 
-#initialize FTP server
-ftp_site = 'ftp.ncbi.nlm.nih.gov'
-ftp = FTP(ftp_site)
-
 #print help if no arguments given
 if len(sys.argv) == 1:
 	parser.print_help()
@@ -22,38 +18,34 @@ if len(sys.argv) == 1:
 args = parser.parse_args()
 
 #set default variables
-NCBI_database = "refseq"
-file_type = "fasta"
-	
-#change default variable based on command arguments (eg. -t genbank)
-if args.database == "refseq":
-	NCBI_database = "refseq"
-elif args.database == "genbank":
-	NCBI_database = "genbank"
-	
+ftp_site = 'ftp.ncbi.nlm.nih.gov'
+NCBI_database = args.database
+
 if args.type == "fasta":
-	file_type = "--exclude='*cds_from*' --exclude='*rna_from*' --include='*genomic.fna.gz' --exclude='*'"
+	file_type_args = ["--exclude=*cds_from*", "--exclude=*rna_from*", "--include=*genomic.fna.gz", "--exclude=*"]
 elif args.type == "genbank":
-	file_type = "--include='*genomic.gbff.gz' --exclude='*'"
+	file_type_args = ["--include=*genomic.gbff.gz", "--exclude=*"]
 elif args.type == "gff":
-	file_type = "--include='*genomic.gff.gz' --exclude='*'"
+	file_type_args = ["--include=*genomic.gff.gz", "--exclude=*"]
 elif args.type == "feature_table":
-	file_type = "--include='*feature_table.txt.gz' --exclude='*'"
-	
+	file_type_args = ["--include=*feature_table.txt.gz", "--exclude=*"]
+
 #Have a way to list all available genomes
 if args.genomes:
-	ftp.login()
-	ftp.cwd('genomes/%s/bacteria' % NCBI_database)
-	dirs = ftp.nlst()
+	with FTP(ftp_site) as ftp:
+		ftp.login()
+		ftp.cwd('genomes/%s/bacteria' % args.genomes)
+		dirs = ftp.nlst()
 	for genome in dirs:
 		print(genome)
 	sys.exit()
-	
+
 #Check that bacterium is in NCBI genbank/refseq
 if args.bacterium:
-	ftp.login()
-	ftp.cwd('genomes/%s/bacteria' % NCBI_database)
-	dirs = ftp.nlst()
+	with FTP(ftp_site) as ftp:
+		ftp.login()
+		ftp.cwd('genomes/%s/bacteria' % NCBI_database)
+		dirs = ftp.nlst()
 	pattern = args.bacterium
 	genome_match = fnmatch.filter(dirs, pattern)
 	if len(genome_match) == 0:
@@ -66,8 +58,13 @@ else:
 	print("")
 	sys.exit(1)
 
-#The meat of the program	
+#The meat of the program
 try:
-	subprocess.call("rsync -Lrtv %s rsync://ftp.ncbi.nlm.nih.gov/genomes/%s/bacteria/%s/latest_assembly_versions/*/ %s" % (file_type, NCBI_database, args.bacterium, args.outputpath), shell=True)
-except:
-	raise Exception("Failed to download files")
+	subprocess.check_call(
+		["rsync", "-Lrtv"] + file_type_args + [
+			"rsync://ftp.ncbi.nlm.nih.gov/genomes/%s/bacteria/%s/latest_assembly_versions/*/" % (NCBI_database, args.bacterium),
+			args.outputpath,
+		]
+	)
+except (subprocess.CalledProcessError, OSError) as e:
+	raise Exception("Failed to download files") from e
